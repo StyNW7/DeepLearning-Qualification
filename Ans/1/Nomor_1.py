@@ -145,7 +145,7 @@ X_train, X_val, y_train, y_val = train_test_split(
 X_train_prep = preprocessor.fit_transform(X_train)
 X_val_prep   = preprocessor.transform(X_val)
 X_test_prep  = preprocessor.transform(X_test)
-X_train_full_prep = preprocessor.fit_transform(X_train_full)  # untuk retrain best model (train+val)
+X_train_full_prep = preprocessor.fit_transform(X_train_full)
 
 input_dim = X_train_prep.shape[1]
 print(f"Input dim (after preprocessing): {input_dim}")
@@ -236,7 +236,6 @@ all_keys = list(search_space.keys())
 all_values = [search_space[k] for k in all_keys]
 all_combos = list(product(*all_values))
 
-# Agar tidak berlebihan, sampling 20 konfigurasi acak unik
 rng = np.random.default_rng(RANDOM_STATE)
 idxs = rng.choice(len(all_combos), size=min(20, len(all_combos)), replace=False)
 picked_combos = [all_combos[i] for i in idxs]
@@ -262,18 +261,18 @@ for combo in picked_combos:
         verbose=0,
         callbacks=[es_tune]
     )
-    # evaluasi di validation
+    # Evaluate the validation
     val_pred = model.predict(X_val_prep, verbose=0).ravel()
     metrics = evaluate_regression(y_val, val_pred, prefix="")
     row = {"params": params, **metrics}
     results.append(row)
 
-# Urutkan berdasarkan MAE (semakin kecil semakin baik)
+# Sorting by MAE (smaller means better)
 results_df = pd.DataFrame(results).sort_values(by="MAE", ascending=True).reset_index(drop=True)
 print("\n=== Top 5 configs (by Val MAE) ===")
 print(results_df.head(5))
 
-# Ambil best config, retrain di (train + val), evaluate di test
+# Get the best config, retrain at (train + val), evaluate on test
 best_params = results_df.loc[0, "params"]
 print("\n=== Best Params ===")
 print(best_params)
@@ -307,6 +306,6 @@ test_pred_best = best_model.predict(X_test_final, verbose=0).ravel()
 print("\n=== Final Evaluation on Test (Best Config) ===")
 final_test_metrics = evaluate_regression(y_test, test_pred_best, prefix="[TEST-BEST] ")
 
-# Simpan ringkasan hasil tuning
+# Save results
 results_df.to_csv("case1_hpt_results.csv", index=False)
 print("\nTuning results saved to: case1_hpt_results.csv")

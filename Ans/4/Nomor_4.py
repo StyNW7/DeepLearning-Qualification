@@ -22,6 +22,8 @@ tf.random.set_seed(RANDOM_STATE)
 random.seed(RANDOM_STATE)
 
 # --------------- (CONFIG) ---------------
+
+# Change this path yaa later
 DATA_DIR = "../Dataset/Case-04-Brain Tumor MRI"
 IMG_SIZE = (224, 224)
 BATCH_SIZE = 32
@@ -32,7 +34,12 @@ EPOCHS_FINETUNE = 15
 MODEL_OUTPUT_DIR = "./case04_output"
 os.makedirs(MODEL_OUTPUT_DIR, exist_ok=True)
 
+
+
 # --------------- (a) LOAD & PREPROCESS ---------------
+
+
+
 # Use image_dataset_from_directory (labels from folder names)
 train_val_ds = tf.keras.preprocessing.image_dataset_from_directory(
     DATA_DIR,
@@ -121,12 +128,17 @@ train_ds = make_dataset(train_files, train_labels, BATCH_SIZE, training=True, au
 val_ds = make_dataset(val_files, val_labels, BATCH_SIZE, training=False, augment=False)
 test_ds = make_dataset(test_files, test_labels, BATCH_SIZE, training=False, augment=False)
 
+
 # Compute class weights to handle imbalance
 cw = class_weight.compute_class_weight('balanced', classes=np.unique(train_labels), y=train_labels)
 class_weights = {i: float(w) for i,w in enumerate(cw)}
 print("Class weights:", class_weights)
 
+
+
 # --------------- (b) BASELINE SMALL CNN ---------------
+
+
 def build_baseline_cnn(input_shape=(224,224,3), num_classes=4):
     inputs = layers.Input(shape=input_shape)
     x = layers.Conv2D(32, 3, activation='relu', padding='same')(inputs)
@@ -152,13 +164,17 @@ history_baseline = baseline_model.fit(train_ds, validation_data=val_ds, epochs=E
 # Save baseline
 baseline_model.save(os.path.join(MODEL_OUTPUT_DIR, "baseline_cnn.h5"))
 
+
+
 # --------------- (c) TRANSFER LEARNING (EfficientNetB0) ---------------
+
+
 def build_transfer_model(input_shape=(224,224,3), num_classes=4, base_trainable=False, dropout_rate=0.3, lr=1e-4):
     base = applications.EfficientNetB0(include_top=False, weights='imagenet', input_shape=input_shape, pooling='avg')
     base.trainable = base_trainable
     inputs = layers.Input(shape=input_shape)
     x = inputs
-    x = applications.efficientnet.preprocess_input(x * 255.0)  # model expects input preprocessed like this; note our pipeline scaled to [0,1]
+    x = applications.efficientnet.preprocess_input(x * 255.0)
     x = base(x, training=False)
     x = layers.Dropout(dropout_rate)(x)
     x = layers.Dense(256, activation='relu')(x)
@@ -179,9 +195,13 @@ cb = [
 
 history_transfer = transfer_model.fit(train_ds, validation_data=val_ds, epochs=10, callbacks=cb, class_weight=class_weights)
 
+
+
 # Optionally unfreeze some top layers and fine-tune
 # Unfreeze last blocks
-base = transfer_model.layers[3]  # depends on construction; safer: find base by type
+
+
+base = transfer_model.layers[3]
 for layer in transfer_model.layers:
     if isinstance(layer, keras.Model) or hasattr(layer, "name") and "efficientnet" in layer.name:
         effnet = layer
@@ -190,9 +210,7 @@ else:
     effnet = None
 
 if effnet is not None:
-    # unfreeze top N layers
     effnet.trainable = True
-    # Freeze all except last N layers
     fine_tune_at = int(len(effnet.layers) * 0.7)
     for i, l in enumerate(effnet.layers):
         l.trainable = True if i >= fine_tune_at else False
@@ -201,7 +219,10 @@ if effnet is not None:
 
 transfer_model.save(os.path.join(MODEL_OUTPUT_DIR, "transfer_final.h5"))
 
+
 # --------------- (d) EVALUATION ---------------
+
+
 def evaluate_and_report(model, dataset, true_labels_array=None):
     preds = []
     trues = []
@@ -229,7 +250,10 @@ print(transfer_eval["report"])
 print("Confusion matrix:\n", transfer_eval["confusion_matrix"])
 print("Metrics:", {k: float(v) for k,v in transfer_eval.items() if k in ("precision","recall","f1","accuracy")})
 
+
 # Save evaluation reports
+
+
 with open(os.path.join(MODEL_OUTPUT_DIR, "baseline_test_report.txt"), "w") as f:
     f.write(baseline_eval["report"])
 with open(os.path.join(MODEL_OUTPUT_DIR, "transfer_test_report.txt"), "w") as f:
@@ -237,8 +261,12 @@ with open(os.path.join(MODEL_OUTPUT_DIR, "transfer_test_report.txt"), "w") as f:
 np.save(os.path.join(MODEL_OUTPUT_DIR, "confusion_baseline.npy"), baseline_eval["confusion_matrix"])
 np.save(os.path.join(MODEL_OUTPUT_DIR, "confusion_transfer.npy"), transfer_eval["confusion_matrix"])
 
+
+
 # --------------- (e) HYPERPARAMETER TUNING (≥5 PARAM) ---------------
-# We'll try a small manual grid for 5+ parameters: learning_rate, dropout_rate, batch_size, base_trainable (fine-tune), augmentation_on/off
+# I try a small manual grid for 5+ parameters: learning_rate, dropout_rate, batch_size, base_trainable (fine-tune), augmentation_on/off
+
+
 search_space = {
     "learning_rate": [1e-3, 1e-4],
     "dropout_rate": [0.2, 0.4],
@@ -246,17 +274,20 @@ search_space = {
     "base_trainable": [False, True],
     "augment": [True, False]
 }
+
+
 # Create combos
 from itertools import product
 keys = list(search_space.keys())
 combos = list(product(*[search_space[k] for k in keys]))
+
+
 # To limit runtime, sample at most 6 combos deterministically
 combos = combos[:6]
 tuning_results = []
 for combo in combos:
     params = dict(zip(keys, combo))
     print("\nTuning with params:", params)
-    # rebuild datasets based on batch_size and augmentation flag
     bs = params["batch_size"]
     train_ds_t = make_dataset(train_files, train_labels, bs, training=True, augment=params["augment"])
     val_ds_t = make_dataset(val_files, val_labels, bs, training=False, augment=False)
@@ -267,6 +298,7 @@ for combo in combos:
     score = eval_t["f1"]
     tuning_results.append({"params": params, "val_f1": float(score), "val_accuracy": float(eval_t["accuracy"])})
     print("Val f1:", score, "Val acc:", eval_t["accuracy"])
+    
 # Summarize top config
 tuning_df = pd.DataFrame(tuning_results).sort_values("val_f1", ascending=False).reset_index(drop=True)
 print("\nTop tuning results:")

@@ -17,13 +17,21 @@ import tensorflow as tf
 from tensorflow import keras
 from tensorflow.keras import layers, callbacks, optimizers
 
+from tensorflow.keras.preprocessing.text import Tokenizer
+from tensorflow.keras.preprocessing.sequence import pad_sequences
+
+
 # reproducibility
+
 RANDOM_STATE = 42
 np.random.seed(RANDOM_STATE)
 tf.random.set_seed(RANDOM_STATE)
 random.seed(RANDOM_STATE)
 
+
 # ---------------- CONFIG ----------------
+
+
 CSV_PATH = "../Dataset/Case-06/Case-06.tsv"
 MODEL_OUT = "case06_best_text_model.h5"
 
@@ -31,23 +39,16 @@ MAX_WORDS = 10000
 MAX_LEN = 128
 EMBEDDING_DIM = 100
 
+
 # --------------- Robust CSV loader ----------------
+
+
 def robust_read_reviews_csv(path: str) -> pd.DataFrame:
-    """
-    Try reading CSV normally. If pandas raises ParserError (common when text field contains
-    unescaped commas), fall back to manual line parsing:
-      - assume columns: ID, REVIEW, LABEL
-      - take first comma-separated token as ID, last token as LABEL, middle joined as REVIEW
-    Returns DataFrame with columns ['ID', 'REVIEW', 'LABEL'].
-    """
     try:
         df = pd.read_csv(path)
-        # Ensure required cols exist (case-insensitive)
         cols = [c.lower() for c in df.columns]
         if ("review" in cols) and ("label" in cols):
-            # normalize column names
             colmap = {df.columns[i]: df.columns[i] for i in range(len(df.columns))}
-            # rename if different cases
             for orig in df.columns:
                 if orig.lower() == "review":
                     colmap[orig] = "REVIEW"
@@ -56,27 +57,20 @@ def robust_read_reviews_csv(path: str) -> pd.DataFrame:
                 if orig.lower() == "id":
                     colmap[orig] = "ID"
             df = df.rename(columns=colmap)
-            # keep only needed cols if extras exist
             keep = [c for c in ["ID", "REVIEW", "LABEL"] if c in df.columns]
             df = df[keep]
             return df
-        # if not standard, still return as-is and let later code fail clearly
         return df
     except pd.errors.ParserError:
-        # fallback manual parsing
         rows = []
         with open(path, "r", encoding="utf-8", errors="replace") as f:
             header = f.readline().rstrip("\n")
-            # check if header looks like columns or first data row
-            # if header contains non-numeric in first token, assume header present
             first_tokens = header.split(",")
             has_header = False
             if len(first_tokens) >= 3:
-                # crude heuristic: first token not purely numeric or equals 'ID' => header
                 if not first_tokens[0].strip().isdigit() or first_tokens[0].strip().lower() == "id":
                     has_header = True
             if not has_header:
-                # treat header as data row
                 f.seek(0)
             for line in f:
                 line = line.rstrip("\n")
@@ -89,7 +83,6 @@ def robust_read_reviews_csv(path: str) -> pd.DataFrame:
                 id_token = parts[0].strip()
                 # LABEL = last token
                 label_token = parts[-1].strip()
-                # REVIEW = join middle tokens (may contain commas)
                 if len(parts) >= 3:
                     review_token = ",".join(parts[1:-1]).strip()
                 else:
@@ -98,17 +91,17 @@ def robust_read_reviews_csv(path: str) -> pd.DataFrame:
         df = pd.DataFrame(rows, columns=["ID", "REVIEW", "LABEL"])
         return df
 
+
+
 # ---------------- (a) LOAD DATA ----------------
+
+
 df = robust_read_reviews_csv(CSV_PATH)
-# If columns missing, try to adapt known sample format
 if "REVIEW" not in df.columns and "review" in df.columns:
     df = df.rename(columns={c: c.upper() for c in df.columns})
 
-# If LABEL column is numeric-like but string type, normalize
 if "LABEL" in df.columns:
-    # strip spaces
     df["LABEL"] = df["LABEL"].astype(str).str.strip()
-    # try convert to numeric where possible
     def to_int_if_possible(x):
         try:
             return int(float(x))
@@ -116,15 +109,16 @@ if "LABEL" in df.columns:
             return x
     df["LABEL"] = df["LABEL"].map(to_int_if_possible)
 
-# For safety, if ID missing create it
 if "ID" not in df.columns:
     df.insert(0, "ID", range(len(df)))
 
-# show preview
 print("Loaded dataframe shape:", df.shape)
 print(df.head(6))
 
+
 # ---------------- (b) PREPROCESS TEXT ----------------
+
+
 def normalize_text(s: str) -> str:
     s = str(s)
     s = s.lower()
@@ -135,7 +129,6 @@ def normalize_text(s: str) -> str:
     return s
 
 if "REVIEW" not in df.columns:
-    # try common alternatives
     possible = [c for c in df.columns if "review" in c.lower() or "text" in c.lower()]
     if len(possible) > 0:
         df = df.rename(columns={possible[0]: "REVIEW"})
@@ -144,28 +137,28 @@ if "REVIEW" not in df.columns:
 
 df["text_clean"] = df["REVIEW"].fillna("").map(normalize_text)
 
-# Map LABEL to binary: treat '5' as positive, others as negative (per problem statement)
+
+
 def map_label_to_bin(x):
     try:
         xi = int(x)
         return 1 if xi == 5 else 0
     except:
-        # if non-numeric label, attempt to map 'positive'/'negative' texts
         s = str(x).lower()
         if "pos" in s:
             return 1
         if "neg" in s:
             return 0
-        # fallback: neutral -> positive?
         return 0
 
 if "LABEL" not in df.columns:
     raise ValueError("LABEL column not found after parsing.")
 df["label_bin"] = df["LABEL"].apply(map_label_to_bin)
 
+
+
 # ---------------- (c) TOKENIZATION ----------------
-from tensorflow.keras.preprocessing.text import Tokenizer
-from tensorflow.keras.preprocessing.sequence import pad_sequences
+
 
 tokenizer = Tokenizer(num_words=MAX_WORDS, oov_token="<OOV>")
 tokenizer.fit_on_texts(df["text_clean"].tolist())
@@ -173,7 +166,10 @@ sequences = tokenizer.texts_to_sequences(df["text_clean"].tolist())
 X = pad_sequences(sequences, maxlen=MAX_LEN, padding="post", truncating="post")
 y = df["label_bin"].values
 
+
 # ---------------- (d) SPLIT ----------------
+
+
 from sklearn.model_selection import train_test_split
 X_temp, X_test, y_temp, y_test = train_test_split(X, y, test_size=0.15, random_state=RANDOM_STATE, stratify=y if len(np.unique(y))>1 else None)
 val_ratio_of_temp = 0.17647058823529413
@@ -182,7 +178,8 @@ X_train, X_val, y_train, y_val = train_test_split(X_temp, y_temp, test_size=val_
 print("Shapes -> train:", X_train.shape, "val:", X_val.shape, "test:", X_test.shape)
 print("Label distribution (train):", np.bincount(y_train), "val:", np.bincount(y_val), "test:", np.bincount(y_test))
 
-# compute class weights if possible
+
+
 try:
     cw = class_weight.compute_class_weight(class_weight='balanced', classes=np.unique(y_train), y=y_train)
     class_weights = {i: float(w) for i, w in enumerate(cw)}
@@ -190,7 +187,12 @@ except Exception:
     class_weights = None
 print("Class weights:", class_weights)
 
+
+
 # ---------------- (e) MODEL FACTORIES ----------------
+
+
+
 def build_cnn_text(input_length: int, vocab_size: int, embedding_dim: int = 100,
                    num_filters: int = 128, kernel_size: int = 5, dropout: float = 0.5, lr: float = 1e-3):
     inp = keras.Input(shape=(input_length,))
@@ -204,7 +206,10 @@ def build_cnn_text(input_length: int, vocab_size: int, embedding_dim: int = 100,
     model.compile(optimizer=optimizers.Adam(learning_rate=lr), loss="binary_crossentropy", metrics=["accuracy"])
     return model
 
+
 # ---------------- (f) TRAIN BASELINE ----------------
+
+
 vocab_size = min(MAX_WORDS, len(tokenizer.word_index) + 1)
 model = build_cnn_text(input_length=MAX_LEN, vocab_size=vocab_size, embedding_dim=EMBEDDING_DIM,
                        num_filters=128, kernel_size=5, dropout=0.4, lr=1e-3)
@@ -214,7 +219,10 @@ fit_kwargs = {"class_weight": class_weights} if class_weights is not None else {
 history = model.fit(X_train, y_train, validation_data=(X_val, y_val), epochs=50, batch_size=32,
                     callbacks=[es], verbose=1, **fit_kwargs)
 
+
 # ---------------- (g) EVALUATION ----------------
+
+
 y_val_prob = model.predict(X_val).ravel()
 y_val_pred = (y_val_prob >= 0.5).astype(int)
 y_test_prob = model.predict(X_test).ravel()
@@ -227,7 +235,10 @@ print("\n=== Test Classification Report ===")
 print(classification_report(y_test, y_test_pred, digits=4))
 print("Confusion matrix (test):\n", confusion_matrix(y_test, y_test_pred))
 
+
 # ---------------- (h) HYPERPARAMETER TUNING (sampled) ----------------
+
+
 from itertools import product
 search_space = {
     "embedding_dim": [50, 100],
@@ -263,7 +274,10 @@ tune_df = pd.DataFrame(tune_results).sort_values("val_macro_f1", ascending=False
 print("\nTop tuning configs:")
 print(tune_df.head())
 
+
 # ---------------- (i) RETRAIN BEST & SAVE ----------------
+
+
 if not tune_df.empty:
     best_cfg = tune_df.loc[0, "params"]
     print("\nBest hyperparams:", best_cfg)
