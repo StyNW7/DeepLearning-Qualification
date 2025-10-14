@@ -24,7 +24,7 @@ tf.random.set_seed(RANDOM_STATE)
 
 # --------------- (a) LOAD & PREPROCESS ---------------
 
-CSV_PATH = "../Dataset/Case-01/automobile.csv"  # ganti path jika perlu
+CSV_PATH = "../Dataset/Case-01/automobile.csv"  # CSV Path
 
 df = pd.read_csv(CSV_PATH)
 
@@ -76,7 +76,6 @@ df["Engine volume"] = df["Engine volume"].apply(parse_engine_volume)
 if df["Engine volume"].isna().any():
     df["Engine volume"] = df["Engine volume"].fillna(df["Engine volume"].median())
 
-# ---- Doors: nilai seperti '2-Mar', '4-May', '>5'
 def normalize_doors(x):
     s = str(x).strip()
     if s.startswith(">"):
@@ -93,7 +92,7 @@ if df["Doors"].isna().any():
     # fallback: mode
     df["Doors"] = df["Doors"].fillna(df["Doors"].mode().iloc[0])
 
-# ---- Leather interior: 'Yes'/'No' -> category (OneHot nanti)
+# ---- Leather interior: 'Yes'/'No' -> category
 # ---- Pastikan kolom numerik sesuai tipe
 numeric_cols_initial = ["Levy", "Prod. year", "Engine volume", "Mileage", "Cylinders", "Doors", "Airbags"]
 for c in numeric_cols_initial:
@@ -235,7 +234,6 @@ search_space = {
 
 from itertools import product
 
-# Kita batasi jumlah kombinasi agar runtimes wajar; pilih subset acak dari kartesian product
 all_keys = list(search_space.keys())
 all_values = [search_space[k] for k in all_keys]
 all_combos = list(product(*all_values))
