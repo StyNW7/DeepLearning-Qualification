@@ -41,7 +41,6 @@ def clean_levy(x):
     x = str(x).strip()
     if x == "-" or x == "" or x.lower() == "nan":
         return np.nan
-    # hapus koma/pemisah jika ada
     x = re.sub(r"[^\d.]", "", x)
     try:
         return float(x)
@@ -93,7 +92,6 @@ if df["Doors"].isna().any():
     df["Doors"] = df["Doors"].fillna(df["Doors"].mode().iloc[0])
 
 # ---- Leather interior: 'Yes'/'No' -> category
-# ---- Pastikan kolom numerik sesuai tipe
 numeric_cols_initial = ["Levy", "Prod. year", "Engine volume", "Mileage", "Cylinders", "Doors", "Airbags"]
 for c in numeric_cols_initial:
     df[c] = pd.to_numeric(df[c], errors="coerce")
